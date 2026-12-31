@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -17,11 +12,214 @@ enum UserRole {
   ORGANIZER
 }
 
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+}
+
+enum SeatStatus {
+  AVAILABLE
+  HELD
+  BOOKED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum TicketStatus {
+  VALID
+  USED
+  CANCELLED
+}
+
 model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String?
+  role         UserRole @default(CUSTOMER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  organizations Organization[]
+  bookings      Booking[]
+}
+
+model Organization {
   id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  role      UserRole @default(CUSTOMER)
+  name      String
+  slug      String   @unique
+  ownerId   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  owner  User    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  venues Venue[]
+  events Event[]
+
+  @@index([ownerId])
+}
+
+model Venue {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  address        String
+  city           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sections     Section[]
+  events       Event[]
+
+  @@index([organizationId])
+}
+
+model Section {
+  id        String @id @default(cuid())
+  venueId   String
+  name      String
+  sortOrder Int    @default(0)
+
+  venue Venue  @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  seats Seat[]
+
+  @@unique([venueId, name])
+}
+
+model Seat {
+  id         String @id @default(cuid())
+  sectionId  String
+  rowLabel   String
+  seatNumber String
+
+  section    Section     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  eventSeats EventSeat[]
+
+  @@unique([sectionId, rowLabel, seatNumber])
+}
+
+model Event {
+  id             String      @id @default(cuid())
+  organizationId String
+  venueId        String
+  title          String
+  slug           String      @unique
+  description    String
+  startsAt       DateTime
+  endsAt         DateTime?
+  status         EventStatus @default(DRAFT)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  venue        Venue        @relation(fields: [venueId], references: [id], onDelete: Restrict)
+  eventSeats   EventSeat[]
+  bookings     Booking[]
+
+  @@index([status, startsAt])
+  @@index([organizationId])
+  @@index([venueId])
+}
+
+model EventSeat {
+  id              String     @id @default(cuid())
+  eventId         String
+  seatId          String
+  priceCents      Int
+  status          SeatStatus @default(AVAILABLE)
+  heldByBookingId String?
+  heldUntil       DateTime?
+  version         Int        @default(0)
+
+  event        Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  seat         Seat          @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  bookingItems BookingItem[]
+  tickets      Ticket[]
+
+  @@unique([eventId, seatId])
+  @@index([eventId, status])
+  @@index([status, heldUntil])
+}
+
+model Booking {
+  id         String        @id @default(cuid())
+  userId     String
+  eventId    String
+  status     BookingStatus @default(PENDING)
+  totalCents Int
+  currency   String        @default("usd")
+  expiresAt  DateTime
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  event    Event         @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  items    BookingItem[]
+  payments Payment[]
+  tickets  Ticket[]
+
+  @@index([userId, createdAt])
+  @@index([eventId, status])
+  @@index([status, expiresAt])
+}
+
+model BookingItem {
+  id          String @id @default(cuid())
+  bookingId   String
+  eventSeatId String
+  priceCents  Int
+
+  booking   Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  eventSeat EventSeat @relation(fields: [eventSeatId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, eventSeatId])
+  @@index([eventSeatId])
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  bookingId             String
+  stripeSessionId       String        @unique
+  stripePaymentIntentId String?       @unique
+  stripeEventId         String?       @unique
+  amountCents           Int
+  currency              String        @default("usd")
+  status                PaymentStatus @default(PENDING)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId])
+}
+
+model Ticket {
+  id          String       @id @default(cuid())
+  bookingId   String
+  eventSeatId String
+  qrToken     String       @unique
+  status      TicketStatus @default(VALID)
+  checkedInAt DateTime?
+  createdAt   DateTime     @default(now())
+
+  booking   Booking   @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  eventSeat EventSeat @relation(fields: [eventSeatId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId])
+  @@index([eventSeatId])
 }
